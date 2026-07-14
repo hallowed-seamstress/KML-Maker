@@ -1,0 +1,190 @@
+Sub ExportKMLFileWithGradient()
+    Dim ws As Worksheet
+    Dim lastRow As Long, i As Long
+    Dim nameVal As String
+    Dim lat As Double, lon As Double
+    Dim kmlContent As String, placemark As String
+    Dim filePath As String, fileNum As Integer
+    Dim hexColorStart As String, hexColorEnd As String
+    Dim kmlColor As String
+    Dim interpHex As String
+    Dim interpKmlColor As String
+    Dim t As Double
+    
+    Set ws = ThisWorkbook.Sheets("Sheet1")
+    lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+    
+    ' Read start and end colors from F2 and G2
+    hexColorStart = Trim(ws.Range("F2").Value)
+    hexColorEnd = Trim(ws.Range("G2").Value)
+    
+    If Not IsValidHexColor(hexColorStart) Then
+        MsgBox "Invalid start hex color in cell F2 (e.g., #FF0000).", vbExclamation
+        Exit Sub
+    End If
+    
+    If Not IsValidHexColor(hexColorEnd) Then
+        MsgBox "Invalid end hex color in cell G2 (e.g., #0000FF).", vbExclamation
+        Exit Sub
+    End If
+    
+    ' Start KML Document with opening tags
+    kmlContent = "<?xml version=""1.0"" encoding=""UTF-8""?>" & vbCrLf & _
+                 "<kml xmlns=""http://www.opengis.net/kml/2.2"">" & vbCrLf & _
+                 "  <Document>" & vbCrLf
+    
+    ' Create styles for each point with interpolated color
+    For i = 2 To lastRow
+        t = (i - 2) / (lastRow - 2) ' normalized from 0 to 1
+        interpHex = InterpolateColor(hexColorStart, hexColorEnd, t)
+        interpKmlColor = HexToKMLColor(interpHex, "ff")
+        
+        kmlContent = kmlContent & _
+            "    <Style id=""pointStyle" & i & """>" & vbCrLf & _
+            "      <IconStyle>" & vbCrLf & _
+            "        <color>" & interpKmlColor & "</color>" & vbCrLf & _
+            "        <scale>1.2</scale>" & vbCrLf & _
+            "        <Icon>" & vbCrLf & _
+            "          <href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href>" & vbCrLf & _
+            "        </Icon>" & vbCrLf & _
+            "      </IconStyle>" & vbCrLf & _
+            "    </Style>" & vbCrLf
+    Next i
+    
+    ' Create styles for line segments (one per segment between points)
+    For i = 2 To lastRow - 1
+        t = (i - 2) / (lastRow - 2) ' normalized from 0 to 1
+        interpHex = InterpolateColor(hexColorStart, hexColorEnd, t)
+        interpKmlColor = HexToKMLColor(interpHex, "ff")
+        
+        kmlContent = kmlContent & _
+            "    <Style id=""lineStyle" & i & """>" & vbCrLf & _
+            "      <LineStyle>" & vbCrLf & _
+            "        <color>" & interpKmlColor & "</color>" & vbCrLf & _
+            "        <width>3</width>" & vbCrLf & _
+            "      </LineStyle>" & vbCrLf & _
+            "    </Style>" & vbCrLf
+    Next i
+    
+    ' Add placemarks for points with individual styles
+    For i = 2 To lastRow
+        nameVal = Trim(ws.Cells(i, "A").Value)
+        lat = ws.Cells(i, "B").Value
+        lon = ws.Cells(i, "C").Value
+        
+        If nameVal <> "" And IsNumeric(lat) And IsNumeric(lon) Then
+            placemark = "    <Placemark>" & vbCrLf & _
+                        "      <name>" & EscapeXML(nameVal) & "</name>" & vbCrLf & _
+                        "      <styleUrl>#pointStyle" & i & "</styleUrl>" & vbCrLf & _
+                        "      <Point>" & vbCrLf & _
+                        "        <coordinates>" & lon & "," & lat & ",0</coordinates>" & vbCrLf & _
+                        "      </Point>" & vbCrLf & _
+                        "    </Placemark>" & vbCrLf
+            kmlContent = kmlContent & placemark
+        End If
+    Next i
+    
+    ' Add line segments as separate placemarks with interpolated colors
+    For i = 2 To lastRow - 1
+        Dim lat1 As Double, lon1 As Double, lat2 As Double, lon2 As Double
+        lat1 = ws.Cells(i, "B").Value
+        lon1 = ws.Cells(i, "C").Value
+        lat2 = ws.Cells(i + 1, "B").Value
+        lon2 = ws.Cells(i + 1, "C").Value
+        
+        If IsNumeric(lat1) And IsNumeric(lon1) And IsNumeric(lat2) And IsNumeric(lon2) Then
+            placemark = "    <Placemark>" & vbCrLf & _
+                        "      <name>Line segment " & (i - 1) & "</name>" & vbCrLf & _
+                        "      <styleUrl>#lineStyle" & i & "</styleUrl>" & vbCrLf & _
+                        "      <LineString>" & vbCrLf & _
+                        "        <tessellate>1</tessellate>" & vbCrLf & _
+                        "        <coordinates>" & lon1 & "," & lat1 & ",0 " & lon2 & "," & lat2 & ",0</coordinates>" & vbCrLf & _
+                        "      </LineString>" & vbCrLf & _
+                        "    </Placemark>" & vbCrLf
+            kmlContent = kmlContent & placemark
+        End If
+    Next i
+    
+    ' Close KML document
+    kmlContent = kmlContent & "  </Document>" & vbCrLf & "</kml>"
+    
+    ' Prompt user to save file
+    filePath = Application.GetSaveAsFilename(InitialFileName:="export_gradient.kml", _
+                                             FileFilter:="KML Files (*.kml), *.kml", _
+                                             Title:="Save KML File")
+    If filePath = "False" Then
+        MsgBox "Export cancelled.", vbExclamation
+        Exit Sub
+    End If
+    
+    fileNum = FreeFile
+    Open filePath For Output As #fileNum
+    Print #fileNum, kmlContent
+    Close #fileNum
+    
+    MsgBox "Gradient KML file exported successfully to:" & vbCrLf & filePath, vbInformation
+End Sub
+
+'--- Supporting functions ---
+
+Function EscapeXML(str As String) As String
+    str = Replace(str, "&", "&amp;")
+    str = Replace(str, "<", "&lt;")
+    str = Replace(str, ">", "&gt;")
+    str = Replace(str, """", "&quot;")
+    str = Replace(str, "'", "&apos;")
+    EscapeXML = str
+End Function
+
+Function IsValidHexColor(hex As String) As Boolean
+    If Len(hex) = 7 And Left(hex, 1) = "#" Then
+        Dim i As Long
+        Dim ch As String
+        For i = 2 To 7
+            ch = Mid(hex, i, 1)
+            If InStr("0123456789ABCDEFabcdef", ch) = 0 Then
+                IsValidHexColor = False
+                Exit Function
+            End If
+        Next i
+        IsValidHexColor = True
+    Else
+        IsValidHexColor = False
+    End If
+End Function
+
+Function HexToKMLColor(hex As String, Optional alpha As String = "ff") As String
+    Dim r As String, g As String, b As String
+    hex = Replace(hex, "#", "")
+    r = Mid(hex, 1, 2)
+    g = Mid(hex, 3, 2)
+    b = Mid(hex, 5, 2)
+    ' KML expects aabbggrr in lowercase
+    HexToKMLColor = LCase(alpha & b & g & r)
+End Function
+
+Function InterpolateColor(hex1 As String, hex2 As String, t As Double) As String
+    ' Linearly interpolate color between hex1 and hex2 by t (0 to 1)
+    Dim r1 As Long, g1 As Long, b1 As Long
+    Dim r2 As Long, g2 As Long, b2 As Long
+    Dim r As Long, g As Long, b As Long
+    
+    hex1 = Replace(hex1, "#", "")
+    hex2 = Replace(hex2, "#", "")
+    
+    r1 = CLng("&H" & Mid(hex1, 1, 2))
+    g1 = CLng("&H" & Mid(hex1, 3, 2))
+    b1 = CLng("&H" & Mid(hex1, 5, 2))
+    
+    r2 = CLng("&H" & Mid(hex2, 1, 2))
+    g2 = CLng("&H" & Mid(hex2, 3, 2))
+    b2 = CLng("&H" & Mid(hex2, 5, 2))
+    
+    r = r1 + (r2 - r1) * t
+    g = g1 + (g2 - g1) * t
+    b = b1 + (b2 - b1) * t
+    
+    InterpolateColor = "#" & Right("0" & hex(r), 2) & Right("0" & hex(g), 2) & Right("0" & hex(b), 2)
+End Function
+
+
