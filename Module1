@@ -1,0 +1,111 @@
+Sub ExportKMLFile()
+    Dim ws As Worksheet
+    Dim lastRow As Long
+    Dim i As Long
+    Dim nameVal As String
+    Dim lat As Double, lon As Double
+    Dim kmlContent As String
+    Dim placemark As String
+    Dim filePath As String
+    Dim fileNum As Integer
+    Dim hexColor As String, kmlColor As String
+
+    Set ws = ThisWorkbook.Sheets("Sheet1")
+    lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+
+    ' Get and validate hex color
+    hexColor = Trim(ws.Range("F2").Value)
+    If Not IsValidHexColor(hexColor) Then
+        MsgBox "Invalid hex color in F2. Please enter a valid format like #FF0000.", vbExclamation
+        Exit Sub
+    End If
+
+    kmlColor = HexToKMLColor(hexColor, "ff") ' "ff" = fully opaque
+
+    ' Start KML document
+    kmlContent = "<?xml version=""1.0"" encoding=""UTF-8""?>" & vbCrLf & _
+                 "<kml xmlns=""http://www.opengis.net/kml/2.2"">" & vbCrLf & _
+                 "  <Document>" & vbCrLf & _
+                 "    <Style id=""pointStyle"">" & vbCrLf & _
+                 "      <IconStyle>" & vbCrLf & _
+                 "        <color>" & kmlColor & "</color>" & vbCrLf & _
+                 "        <scale>1.2</scale>" & vbCrLf & _
+                 "        <Icon>" & vbCrLf & _
+                 "          <href>http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href>" & vbCrLf & _
+                 "        </Icon>" & vbCrLf & _
+                 "      </IconStyle>" & vbCrLf & _
+                 "    </Style>" & vbCrLf
+
+    For i = 2 To lastRow
+        nameVal = Trim(ws.Cells(i, "A").Value)
+        lat = ws.Cells(i, "B").Value
+        lon = ws.Cells(i, "C").Value
+
+        If nameVal <> "" And IsNumeric(lat) And IsNumeric(lon) Then
+            placemark = "    <Placemark>" & vbCrLf & _
+                        "      <name>" & EscapeXML(nameVal) & "</name>" & vbCrLf & _
+                        "      <styleUrl>#pointStyle</styleUrl>" & vbCrLf & _
+                        "      <Point>" & vbCrLf & _
+                        "        <coordinates>" & lon & "," & lat & ",0</coordinates>" & vbCrLf & _
+                        "      </Point>" & vbCrLf & _
+                        "    </Placemark>" & vbCrLf
+            kmlContent = kmlContent & placemark
+        End If
+    Next i
+
+    ' Close KML
+    kmlContent = kmlContent & "  </Document>" & vbCrLf & "</kml>"
+
+    ' Ask user where to save
+    filePath = Application.GetSaveAsFilename(InitialFileName:="export.kml", _
+                                             FileFilter:="KML Files (*.kml), *.kml", _
+                                             Title:="Save KML File")
+    If filePath = "False" Then
+        MsgBox "Export cancelled.", vbExclamation
+        Exit Sub
+    End If
+
+    fileNum = FreeFile
+    Open filePath For Output As #fileNum
+    Print #fileNum, kmlContent
+    Close #fileNum
+
+    MsgBox "KML file exported successfully to:" & vbCrLf & filePath, vbInformation
+End Sub
+
+Function EscapeXML(str As String) As String
+    str = Replace(str, "&", "&amp;")
+    str = Replace(str, "<", "&lt;")
+    str = Replace(str, ">", "&gt;")
+    str = Replace(str, """", "&quot;")
+    str = Replace(str, "'", "&apos;")
+    EscapeXML = str
+End Function
+
+Function IsValidHexColor(hex As String) As Boolean
+    If Len(hex) = 7 And Left(hex, 1) = "#" Then
+        Dim i As Integer, ch As String
+        For i = 2 To 7
+            ch = Mid(hex, i, 1)
+            If InStr("0123456789ABCDEFabcdef", ch) = 0 Then
+                IsValidHexColor = False
+                Exit Function
+            End If
+        Next i
+        IsValidHexColor = True
+    Else
+        IsValidHexColor = False
+    End If
+End Function
+
+Function HexToKMLColor(hex As String, Optional alpha As String = "ff") As String
+    Dim r As String, g As String, b As String
+    hex = Replace(hex, "#", "")
+    r = Mid(hex, 1, 2)
+    g = Mid(hex, 3, 2)
+    b = Mid(hex, 5, 2)
+    ' Return in KML format: aabbggrr
+    HexToKMLColor = LCase(alpha & b & g & r)
+End Function
+
+
